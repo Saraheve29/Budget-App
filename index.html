@@ -252,6 +252,16 @@
   .search-date{ font-size:0.72rem; color:var(--text-soft); margin-right:8px; }
 
   .group-head:active{ opacity:0.7; }
+  .pay-group.is-past{ opacity:0.45; }
+  .pay-group + .pay-group .cal-month{ margin-top:16px; }
+  .next-flag{
+    display:inline-block; background:var(--good); color:#fff;
+    border-radius:999px; padding:2px 10px; font-size:0.7rem; font-weight:800;
+  }
+  .gone-flag{
+    display:inline-block; background:var(--pink-1); color:var(--text-soft);
+    border-radius:999px; padding:2px 10px; font-size:0.7rem; font-weight:700;
+  }
   .np-card{ text-align:center; background: linear-gradient(150deg, var(--card), var(--pink-1)); border:1.5px solid var(--pink-3); }
   .np-count{ display:flex; flex-direction:column; align-items:center; gap:2px; }
   .np-big{ font-family:var(--font-head); font-weight:700; font-size:3.4rem; line-height:1; color:var(--pink-5); }
@@ -1903,6 +1913,13 @@ function renderList(kind){
     const groupKeys = Object.keys(groupInfo).sort((a,b)=>
       (groupInfo[a].date - groupInfo[b].date) || ((incOrder[groupInfo[a].incId]??99) - (incOrder[groupInfo[b].incId]??99)));
     if(tagged.some(x=>!x.incId) || tripRows.some(tr=>!tr.incId)) groupKeys.push('none');
+    // Payment days that have already gone by are faded out, and the first one
+    // still to come is flagged, so the next payment is easy to find.
+    const todayKey = toDateStr(new Date());
+    const monthHasToday = todayKey >= toDateStr(mStart) && todayKey <= toDateStr(mEnd);
+    const nextGroupKey = monthHasToday
+      ? (groupKeys.find(k=> groupInfo[k] && groupInfo[k].dateStr >= todayKey) || '')
+      : '';
 
     const tripRowHtml = (tr)=>{
       const key = 'trip-' + tr.paymentId;
@@ -1955,6 +1972,8 @@ function renderList(kind){
       const incDates = (inc && gi) ? [gi.date] : [];
       const comesIn = (inc && gi && !isSkipped(inc.id, gi.date)) ? getEffectiveAmount(inc, gi.date) : 0;
       const whenLine = gi ? gi.date.toLocaleDateString('en-GB', {weekday:'short', day:'numeric', month:'short'}) : '';
+      const isPastGroup = !!gi && gi.dateStr < todayKey;
+      const isNextGroup = !!gi && key === nextGroupKey;
       const inText = `${fmt(comesIn)} in`;
       const goesOut = sub + tripOut;
       const leftOver = comesIn - goesOut;
@@ -2008,7 +2027,7 @@ function renderList(kind){
           ${incName ? '💌 '+escapeHtml(incName) : '📭 Nothing comes in on these dates'}
           <span class="pill" style="margin-left:auto;text-transform:none;letter-spacing:0;">${mine.length + mineTrips.length} going out · ${fmt(goesOut)}</span>
         </div>
-        ${whenLine ? `<div class="group-when">📅 ${whenLine}</div>` : ''}
+        ${whenLine ? `<div class="group-when">📅 ${whenLine}${isNextGroup ? ' <span class="next-flag">⭐ Next payment</span>' : (isPastGroup ? ' <span class="gone-flag">✓ Already gone</span>' : '')}</div>` : ''}
         ${!inc && isOpen ? `<div class="disclaimer" style="margin:-2px 0 10px;">
           These go out on dates when no money comes in, so they aren't taken off any payment.
           Usually that means a payment is missing — add it on the Income tab with the right date and these will move under it on their own.
@@ -2030,7 +2049,8 @@ function renderList(kind){
           </div>` : ''}
         </div>` : ''}
         ${isOpen ? adder : ''}`;
-      if(!isOpen) return header;
+      const groupOpenTag = `<div class="pay-group${isPastGroup?' is-past':''}${isNextGroup?' is-next':''}">`;
+      if(!isOpen) return groupOpenTag + header + '</div>';
       const merged = mine.map(x=>({ when: x.when, html: ()=>itemHtml(x.item, x.when) }))
         .concat(mineTrips.map(tr=>({ when: tr.when, html: ()=>tripRowHtml(tr) })));
       merged.sort((a,b)=>{
@@ -2042,7 +2062,7 @@ function renderList(kind){
       const body = merged.length
         ? merged.map(m=>m.html()).join('')
         : `<div class="empty" style="padding:8px 0;font-size:0.85rem;">Nothing comes out of this payment</div>`;
-      return header + body;
+      return groupOpenTag + header + body + '</div>';
     };
 
     listHtml = groupKeys.length
@@ -3324,6 +3344,16 @@ function tripCardHtml(t){
   };
   const open = openTripId === t.id;
   const dateRange = (t.startDate||t.endDate) ? `${fmtDate(t.startDate)}${t.endDate?(' – '+fmtDate(t.endDate)):''}` : '';
+  const tripDeleteConfirmHtml = `
+      <div class="confirm-box" style="margin-top:12px;">
+        <div class="confirm-text">Delete <b>${escapeHtml(t.name)}</b> completely?<br>This removes its budget, payments and day plan.
+          <br><span style="color:var(--text-soft);">You can take it back with the ↩️ Undo button afterwards.</span>
+        </div>
+        <div class="row-btns">
+          <button class="btn small confirm-del-trip" data-trip="${t.id}" style="flex:1;background:var(--bad);box-shadow:none;">Yes, delete it</button>
+          <button class="btn small secondary cancel-del-trip" style="flex:1;">Cancel</button>
+        </div>
+      </div>`;
 
   if(editingTripDetailsId === t.id){
     return `
@@ -3362,9 +3392,11 @@ function tripCardHtml(t){
         </div>
         <span style="display:flex;align-items:center;gap:8px;">
           <button class="del edit-trip-details-btn" data-trip="${t.id}" title="Edit trip details">✏️</button>
+          <button class="del del-trip" data-trip="${t.id}" title="Delete this whole trip">🗑️</button>
           <span class="trip-toggle">${open?'▲':'▼'}</span>
         </span>
       </div>
+      ${tripConfirmDelete === t.id ? tripDeleteConfirmHtml : ''}
       ${t.accommodationHidden ? `
       <div class="mini-row" style="margin-top:10px;">
         <span><span class="mname">🏖️ Holiday cost</span><span class="mdate">${fmt(paidAccommodation)} paid of ${fmt(accommodationBudget)}</span></span>
@@ -3448,16 +3480,7 @@ function tripCardHtml(t){
         </form>
         <label class="checkline"><input type="checkbox" class="link-expense" data-trip="${t.id}"> also log this as a one-off outgoing in my budget</label>
 
-        ${tripConfirmDelete === t.id ? `
-        <div class="confirm-box" style="margin-top:14px;">
-          <div class="confirm-text">Delete <b>${escapeHtml(t.name)}</b> completely?<br>This removes its budget, payments and day plan.
-            <br><span style="color:var(--text-soft);">You can take it back with the ↩️ Undo button afterwards.</span>
-          </div>
-          <div class="row-btns">
-            <button class="btn small confirm-del-trip" data-trip="${t.id}" style="flex:1;background:var(--bad);box-shadow:none;">Yes, delete it</button>
-            <button class="btn small secondary cancel-del-trip" style="flex:1;">Cancel</button>
-          </div>
-        </div>` : `
+        ${tripConfirmDelete === t.id ? '' : `
         <div class="row-btns" style="margin-top:14px;">
           <button class="btn small del-trip" data-trip="${t.id}" style="background:var(--bad);box-shadow:none;">🗑️ Delete whole trip</button>
         </div>`}
@@ -3477,7 +3500,7 @@ function wireTripEvents(){
 
   el.querySelectorAll('[data-toggle]').forEach(row=>{
     row.addEventListener('click', (e)=>{
-      if(e.target.closest('.edit-trip-details-btn')) return;
+      if(e.target.closest('.edit-trip-details-btn') || e.target.closest('.del-trip')) return;
       const id = row.dataset.toggle;
       openTripId = (openTripId === id) ? null : id;
       renderTrips();
@@ -3654,7 +3677,6 @@ function wireTripEvents(){
   el.querySelectorAll('.del-trip').forEach(btn=>{
     btn.addEventListener('click', ()=>{
       tripConfirmDelete = btn.dataset.trip;
-      openTripId = btn.dataset.trip;
       renderTrips();
     });
   });
